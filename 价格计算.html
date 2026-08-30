@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>聚乐大玩家 仓库估价计算器</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, sans-serif;
+    max-width: 500px;
+    margin: 20px auto;
+    padding: 0 16px;
+    background: #f5f5f7;
+  }
+  h2 {
+    text-align: center;
+    margin-bottom: 20px;
+    color: #333;
+  }
+  .item {
+    background: #fff;
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin-bottom: 12px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+  }
+  .item-title {
+    font-weight: 600;
+    margin-bottom: 10px;
+    font-size: 16px;
+  }
+  .row {
+    display: flex;
+    gap: 12px;
+    margin-bottom: 8px;
+  }
+  .row:last-child { margin-bottom: 0; }
+  .row label {
+    flex: 1;
+    font-size: 14px;
+    color: #666;
+    display: flex;
+    align-items: center;
+  }
+  .row input {
+    flex: 2;
+    padding: 8px 10px;
+    border: 1px solid #ddd;
+    border-radius: 6px;
+    font-size: 16px;
+    width: 100%;
+  }
+  .total-box {
+    background: #2c7be5;
+    color: #fff;
+    border-radius: 10px;
+    padding: 20px;
+    text-align: center;
+    margin: 20px 0;
+  }
+  .total-label { font-size: 14px; opacity: 0.9; margin-bottom: 6px; }
+  .total-num { font-size: 28px; font-weight: 700; }
+  .btn {
+    width: 100%;
+    padding: 12px;
+    border: none;
+    border-radius: 8px;
+    background: #fff;
+    font-size: 16px;
+    cursor: pointer;
+    margin-bottom: 16px;
+    border: 1px solid #ddd;
+  }
+  .tip {
+    font-size: 12px;
+    color: #888;
+    line-height: 1.5;
+    padding: 0 4px;
+  }
+  .green { color: #2ecc71; }
+  .blue { color: #3498db; }
+  .purple { color: #9b59b6; }
+  .orange { color: #f39c12; }
+  .red { color: #e74c3c; }
+</style>
+</head>
+<body>
+
+<h2>聚乐大玩家 仓库估价</h2>
+
+<!-- 绿色 -->
+<div class="item">
+  <div class="item-title green">绿色品质</div>
+  <div class="row">
+    <label>格数</label>
+    <input type="number" id="c_green" value="0" min="0" oninput="calc()">
+  </div>
+  <div class="row">
+    <label>单格均价</label>
+    <input type="number" id="p_green" value="800" min="0" oninput="calc()">
+  </div>
+</div>
+
+<!-- 蓝色 -->
+<div class="item">
+  <div class="item-title blue">蓝色品质</div>
+  <div class="row">
+    <label>格数</label>
+    <input type="number" id="c_blue" value="0" min="0" oninput="calc()">
+  </div>
+  <div class="row">
+    <label>单格均价</label>
+    <input type="number" id="p_blue" value="3000" min="0" oninput="calc()">
+  </div>
+</div>
+
+<!-- 紫色 -->
+<div class="item">
+  <div class="item-title purple">紫色品质</div>
+  <div class="row">
+    <label>格数</label>
+    <input type="number" id="c_purple" value="0" min="0" oninput="calc()">
+  </div>
+  <div class="row">
+    <label>单格均价</label>
+    <input type="number" id="p_purple" value="10000" min="0" oninput="calc()">
+  </div>
+</div>
+
+<!-- 橙色 -->
+<div class="item">
+  <div class="item-title orange">橙色（金色）品质</div>
+  <div class="row">
+    <label>格数</label>
+    <input type="number" id="c_orange" value="0" min="0" oninput="calc()">
+  </div>
+  <div class="row">
+    <label>单格均价</label>
+    <input type="number" id="p_orange" value="25000" min="0" oninput="calc()">
+  </div>
+</div>
+
+<!-- 红色 -->
+<div class="item">
+  <div class="item-title red">红色品质</div>
+  <div class="row">
+    <label>格数</label>
+    <input type="number" id="c_red" value="0" min="0" oninput="calc()">
+  </div>
+  <div class="row">
+    <label>单格均价</label>
+    <input type="number" id="p_red" value="32000" min="0" oninput="calc()">
+  </div>
+</div>
+
+<div class="total-box">
+  <div class="total-label">总估价</div>
+  <div class="total-num" id="total">0</div>
+</div>
+
+<button class="btn" onclick="resetAll()">清空重置</button>
+
+<div class="tip">
+  · 单价可自行修改，输入数字自动计算<br>
+  · 红色品质价格波动极大，极端孤品需单独调价<br>
+  · 多格藏品单格价值略高于单格，可适当上浮单价
+</div>
+
+<script>
+function calc() {
+  // 获取每个品质的格数和单价
+  const c_green = Number(document.getElementById('c_green').value) || 0;
+  const p_green = Number(document.getElementById('p_green').value) || 0;
+
+  const c_blue = Number(document.getElementById('c_blue').value) || 0;
+  const p_blue = Number(document.getElementById('p_blue').value) || 0;
+
+  const c_purple = Number(document.getElementById('c_purple').value) || 0;
+  const p_purple = Number(document.getElementById('p_purple').value) || 0;
+
+  const c_orange = Number(document.getElementById('c_orange').value) || 0;
+  const p_orange = Number(document.getElementById('p_orange').value) || 0;
+
+  const c_red = Number(document.getElementById('c_red').value) || 0;
+  const p_red = Number(document.getElementById('p_red').value) || 0;
+
+  // 计算总价
+  const total = 
+    c_green * p_green +
+    c_blue * p_blue +
+    c_purple * p_purple +
+    c_orange * p_orange +
+    c_red * p_red;
+
+  // 格式化数字（千分位）
+  document.getElementById('total').innerText = total.toLocaleString();
+}
+
+function resetAll() {
+  document.querySelectorAll('input[id^="c_"]').forEach(el => el.value = 0);
+  calc();
+}
+
+// 页面加载时计算一次
+window.onload = calc;
+</script>
+
+</body>
+</html>
