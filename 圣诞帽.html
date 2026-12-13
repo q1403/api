@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>🎅 圣诞帽制作器</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;}
+  html,body{height:100%;}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+    background:#0f1218;color:#e8edf5;overflow:hidden;
+    -webkit-user-select:none;user-select:none;
+    -webkit-tap-highlight-color:transparent;
+  }
+  #app{display:flex;flex-direction:column;height:100%;}
+  header{
+    display:flex;align-items:center;gap:10px;
+    padding:12px 16px;
+    background:rgba(20,25,34,0.92);
+    border-bottom:1px solid rgba(255,255,255,0.07);
+    flex-wrap:wrap;z-index:10;
+    padding-top:calc(12px + env(safe-area-inset-top));
+  }
+  .title{
+    font-weight:700;font-size:16px;letter-spacing:.5px;
+    margin-right:auto;display:flex;align-items:center;gap:8px;white-space:nowrap;
+  }
+  .title .emoji{font-size:20px;}
+  button{
+    font:inherit;font-size:13px;font-weight:600;
+    padding:8px 14px;border-radius:10px;
+    border:1px solid rgba(255,255,255,0.12);
+    background:rgba(255,255,255,0.06);color:#e8edf5;
+    cursor:pointer;transition:.15s;
+    display:flex;align-items:center;gap:6px;white-space:nowrap;
+  }
+  button:hover{background:rgba(255,255,255,0.13);}
+  button:active{transform:scale(.96);}
+  button.primary{
+    background:linear-gradient(135deg,#e53935,#b71c1c);
+    border-color:transparent;
+    box-shadow:0 4px 14px rgba(229,57,53,.35);
+  }
+  button.primary:hover{filter:brightness(1.12);}
+  button:disabled{opacity:.35;cursor:not-allowed;transform:none;}
+  main{position:relative;flex:1;min-height:0;}
+  canvas{display:block;touch-action:none;cursor:grab;}
+  canvas.grabbing{cursor:grabbing;}
+  #empty{
+    position:absolute;inset:0;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:14px;
+    pointer-events:none;color:#5d6b80;text-align:center;padding:20px;
+    font-size:14px;line-height:1.9;
+  }
+  #empty .big{font-size:56px;filter:grayscale(.3);}
+  #empty.hidden{display:none;}
+  .hint{
+    position:absolute;left:50%;bottom:14px;transform:translateX(-50%);
+    font-size:12px;color:#7c8aa0;background:rgba(15,18,24,.8);
+    padding:6px 14px;border-radius:20px;
+    border:1px solid rgba(255,255,255,.06);
+    white-space:nowrap;pointer-events:none;
+    backdrop-filter:blur(6px);
+  }
+  @media (max-width:560px){
+    .hint{font-size:11px;padding:5px 10px;}
+    button{padding:7px 11px;font-size:12px;border-radius:9px;}
+    .title{font-size:14px;}
+  }
+</style>
+</head>
+<body>
+
+<div id="app">
+  <header>
+    <div class="title"><span class="emoji">🎅</span>圣诞帽制作器</div>
+    <input type="file" id="fileInput" accept="image/*" hidden>
+    <button id="uploadBtn">📁 选择图片</button>
+    <button id="resetBtn" disabled>↺ 重置</button>
+    <button id="downloadBtn" class="primary" disabled>⬇ 保存图片</button>
+  </header>
+
+  <main>
+    <canvas id="cv"></canvas>
+    <div id="empty">
+      <div class="big">🖼️</div>
+      <div>点击「选择图片」或把图片拖进来<br>也可以直接 Ctrl / ⌘ + V 粘贴</div>
+    </div>
+    <div class="hint">拖动帽子移动 · 滚轮缩放 · Shift+拖动旋转 · 双指可缩放旋转</div>
+  </main>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ============ DOM ============ */
+  const canvas      = document.getElementById('cv');
+  const ctx         = canvas.getContext('2d');
+  const emptyEl     = document.getElementById('empty');
+  const uploadBtn   = document.getElementById('uploadBtn');
+  const resetBtn    = document.getElementById('resetBtn');
+  const downloadBtn = document.getElementById('downloadBtn');
+  const fileInput   = document.getElementById('fileInput');
+
+  /* ============ 状态 ============ */
+  let img      = null;
+  let drawRect = { x: 0, y: 0, w: 0, h: 0 };   // 图片在画布中的位置
+  let hat      = { x: 0, y: 0, scale: 1, rot: 0 };
+  let viewW = 1, viewH = 1, dpr = 1;
+
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+  /* ==================================================================
+     圣诞帽绘制（本地坐标系：原点在帽檐底部中心，y 轴向上为负）
+     帽檐 x ∈ [-92, 92]，帽尖延伸到约 (112, -244)
+     ================================================================== */
+  const P0 = { x: 0,   y: -28  };   // 锥体底部中心
+  const CP = { x: 2,   y: -200 };   // 贝塞尔控制点
+  const P1 = { x: 112, y: -244 };   // 锥体尖端
+  const BASE_R = 80;                // 底部半径
+
+  function axisPt(t) {                       // 中轴线上的点
+    const m = 1 - t;
+    return {
+      x: m * m * P0.x + 2 * m * t * CP.x + t * t * P1.x,
+      y: m * m * P0.y + 2 * m * t * CP.y + t * t * P1.y
+    };
+  }
+  function axisTan(t) {                      // 中轴线切线
+    const m = 1 - t;
+    return {
+      x: 2 * m * (CP.x - P0.x) + 2 * t * (P1.x - CP.x),
+      y: 2 * m * (CP.y - P0.y) + 2 * t * (P1.y - CP.y)
+    };
+  }
+  const radiusAt = t => BASE_R * Math.pow(1 - t, 0.8);
+
+  function roundRect(c, x, y, w, h, r) {
+    c.beginPath();
+    c.moveTo(x + r, y);
+    c.arcTo(x + w, y,     x + w, y + h, r);
+    c.arcTo(x + w, y + h, x,     y + h, r);
+    c.arcTo(x,     y + h, x,     y,     r);
+    c.arcTo(x,     y,     x + w, y,     r);
+    c.closePath();
+  }
+
+  function drawHatLocal(c) {
+    const N = 40;
+    const left = [], right = [];
+
+    for (let i = 0; i <= N; i++) {
+      const t = i / N;
+      const p = axisPt(t);
+      const d = axisTan(t);
+      const L = Math.hypot(d.x, d.y) || 1;
+      const nx = -d.y / L, ny = d.x / L;   // 单位法线
+      const r  = radiusAt(t);
+      left.push({ x: p.x + nx * r, y: p.y + ny * r });
+      right.push({ x: p.x - nx * r, y: p.y - ny * r });
+    }
+
+    /* --- 红色锥体 --- */
+    c.save();
+    c.shadowColor   = 'rgba(0,0,0,0.35)';
+    c.shadowBlur    = 12;
+    c.shadowOffsetY = 6;
+
+    c.beginPath();
+    c.moveTo(left[0].x, left[0].y);
+    for (let i = 1; i < left.length; i++) c.lineTo(left[i].x, left[i].y);
+    for (let i = right.length - 1; i >= 0; i--) c.lineTo(right[i].x, right[i].y);
+    c.closePath();
+
+    const g = c.createLinearGradient(-90, -30, 130, -30);
+    g.addColorStop(0.00, '#8e1414');
+    g.addColorStop(0.15, '#c62828');
+    g.addColorStop(0.38, '#ef4444');
+    g.addColorStop(0.55, '#e53935');
+    g.addColorStop(0.78, '#c62828');
+    g.addColorStop(1.00, '#8e1414');
+    c.fillStyle = g;
+    c.fill();
+    c.restore();
+
+    /* --- 白色毛绒帽檐 --- */
+    c.save();
+    c.shadowColor   = 'rgba(0,0,0,0.30)';
+    c.shadowBlur    = 10;
+    c.shadowOffsetY = 5;
+
+    roundRect(c, -92, -54, 184, 48, 24);
+    const bg = c.createLinearGradient(0, -54, 0, -6);
+    bg.addColorStop(0,    '#ffffff');
+    bg.addColorStop(0.45, '#f6f6f6');
+    bg.addColorStop(1,    '#d2d2d2');
+    c.fillStyle = bg;
+    c.fill();
+    c.restore();
+
+    /* --- 帽尖绒球 --- */
+    const tip = axisPt(1);
+    const pr  = 30;
+
+    c.save();
+    c.shadowColor   = 'rgba(0,0,0,0.30)';
+    c.shadowBlur    = 10;
+    c.shadowOffsetY = 5;
+
+    const pg = c.createRadialGradient(tip.x - 10, tip.y - 12, 3, tip.x, tip.y, pr * 1.15);
+    pg.addColorStop(0,    '#ffffff');
+    pg.addColorStop(0.55, '#f7f7f7');
+    pg.addColorStop(1,    '#c6c6c6');
+    c.beginPath();
+    c.arc(tip.x, tip.y, pr, 0, Math.PI * 2);
+    c.fillStyle = pg;
+    c.fill();
+    c.restore();
+  }
+
+  function drawHat(c, x, y, scale, rot) {
+    c.save();
+    c.translate(x, y);
+    c.rotate(rot);
+    c.scale(scale, scale);
+    drawHatLocal(c);
+    c.restore();
+  }
+
+  /* ==================================================================
+     画布尺寸 / 图片布局
+     ================================================================== */
+  function computeDrawRect() {
+    if (!img) return { x: 0, y: 0, w: 0, h: 0 };
+    const pad = Math.min(viewW, viewH) * 0.06 + 16;
+    const availW = Math.max(40, viewW - pad * 2);
+    const availH = Math.max(40, viewH - pad * 2);
+    const iw = img.naturalWidth || img.width;
+    const ih = img.naturalHeight || img.height;
+    const s  = Math.min(availW / iw, availH / ih);
+    const w  = iw * s, h = ih * s;
+    return { x: (viewW - w) / 2, y: (viewH - h) / 2, w, h };
+  }
+
+  function resize() {
+    const rect = canvas.parentElement.getBoundingClientRect();
+    viewW = Math.max(1, Math.round(rect.width));
+    viewH = Math.max(1, Math.round(rect.height));
+    dpr   = Math.min(window.devicePixelRatio || 1, 2);
+
+    canvas.width  = Math.round(viewW * dpr);
+    canvas.height = Math.round(viewH * dpr);
+    canvas.style.width  = viewW + 'px';
+    canvas.style.height = viewH + 'px';
+
+    const old = drawRect;
+    const nr  = computeDrawRect();
+
+    if (img && old.w > 0 && nr.w > 0) {
+      const k = nr.w / old.w;
+      hat.x = nr.x + (hat.x - old.x) * k;
+      hat.y = nr.y + (hat.y - old.y) * k;
+      hat.scale *= k;
+    }
+    drawRect = nr;
+    render();
+  }
+
+  /* ==================================================================
+     渲染
+     ================================================================== */
+  function render() {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, viewW, viewH);
+
+    // 背景
+    const bg = ctx.createRadialGradient(
+      viewW / 2, viewH / 2, 0,
+      viewW / 2, viewH / 2, Math.max(viewW, viewH) * 0.8
+    );
+    bg.addColorStop(0, '#1b2130');
+    bg.addColorStop(1, '#0a0d13');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, viewW, viewH);
+
+    if (!img) return;
+
+    // 图片
+    ctx.save();
+    ctx.shadowColor   = 'rgba(0,0,0,0.55)';
+    ctx.shadowBlur    = 30;
+    ctx.shadowOffsetY = 8;
+    ctx.drawImage(img, drawRect.x, drawRect.y, drawRect.w, drawRect.h);
+    ctx.restore();
+
+    // 圣诞帽
+    drawHat(ctx, hat.x, hat.y, hat.scale, hat.rot);
+  }
+
+  /* ==================================================================
+     帽子初始位置
+     ================================================================== */
+  function initHat() {
+    if (!drawRect.w) return;
+    const W = drawRect.w, H = drawRect.h;
+
+    // 帽子的包围盒约为 250 x 290 单位
+    let s = Math.min(W * 0.55 / 250, H * 0.48 / 290);
+    s = clamp(s, 0.02, 20);
+
+    hat.scale = s;
+    hat.rot   = 0.14;
+    hat.x = drawRect.x + W * 0.5 - 26 * s;
+    hat.y = drawRect.y + H * 0.06 + 272 * s;
+  }
+
+  /* ==================================================================
+     图片加载
+     ================================================================== */
+  function loadImage(file) {
+    if (!file || !file.type || file.type.indexOf('image/') !== 0) return;
+    const url = URL.createObjectURL(file);
+    const im  = new Image();
+
+    im.onload = function () {
+      img = im;
+      URL.revokeObjectURL(url);
+
+      drawRect = computeDrawRect();
+      initHat();
+
+      emptyEl.classList.add('hidden');
+      resetBtn.disabled    = false;
+      downloadBtn.disabled = false;
+
+      render();
+    };
+    im.onerror = function () {
+      URL.revokeObjectURL(url);
+      alert('图片加载失败，请换一张试试～');
+    };
+    im.src = url;
+  }
+
+  /* ==================================================================
+     交互：拖动 / 缩放 / 旋转
+     ================================================================== */
+  const pointers = new Map();
+  let mode = null;            // 'drag' | 'rotate' | 'pinch'
+  let dragOffset = { dx: 0, dy: 0 };
+  let rotOffset = 0;
+  let pinchStart = null;
+
+  function getPos(e) {
+    const r = canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
+  function toLocal(px, py) {
+    const cos = Math.cos(hat.rot), sin = Math.sin(hat.rot);
+    const dx = px - hat.x, dy = py - hat.y;
+    return {
+      x: ( cos * dx + sin * dy) / hat.scale,
+      y: (-sin * dx + cos * dy) / hat.scale
+    };
+  }
+
+  function hitHat(px, py) {
+    const p = toLocal(px, py);
+    return p.x > -100 && p.x < 152 && p.y > -290 && p.y < 18;
+  }
+
+  canvas.addEventListener('pointerdown', function (e) {
+    if (!img) { fileInput.click(); return; }
+
+    canvas.setPointerCapture(e.pointerId);
+    const p = getPos(e);
+    pointers.set(e.pointerId, p);
+
+    if (pointers.size === 1) {
+      if (hitHat(p.x, p.y)) {
+        if (e.shiftKey) {
+          mode = 'rotate';
+          rotOffset = Math.atan2(p.y - hat.y, p.x - hat.x) - hat.rot;
+        } else {
+          mode = 'drag';
+          dragOffset = { dx: hat.x - p.x, dy: hat.y - p.y };
+        }
+        canvas.classList.add('grabbing');
+      } else {
+        mode = null;
+      }
+    } else if (pointers.size === 2) {
+      const pts = [...pointers.values()];
+      pinchStart = {
+        dist:  Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1,
+        ang:   Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x),
+        scale: hat.scale,
+        rot:   hat.rot
+      };
+      mode = 'pinch';
+    }
+  });
+
+  canvas.addEventListener('pointermove', function (e) {
+    if (!pointers.has(e.pointerId)) return;
+    const p = getPos(e);
+    pointers.set(e.pointerId, p);
+
+    if (mode === 'drag' && pointers.size === 1) {
+      hat.x = p.x + dragOffset.dx;
+      hat.y = p.y + dragOffset.dy;
+      render();
+
+    } else if (mode === 'rotate' && pointers.size === 1) {
+      hat.rot = Math.atan2(p.y - hat.y, p.x - hat.x) - rotOffset;
+      render();
+
+    } else if (mode === 'pinch' && pointers.size === 2) {
+      const pts  = [...pointers.values()];
+      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1;
+      const ang  = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
+      hat.scale = clamp(pinchStart.scale * (dist / pinchStart.dist), 0.03, 10);
+      hat.rot   = pinchStart.rot + (ang - pinchStart.ang);
+      render();
+    }
+  });
+
+  function endPointer(e) {
+    pointers.delete(e.pointerId);
+
+    if (pointers.size === 0) {
+      mode = null;
+      canvas.classList.remove('grabbing');
+    } else if (pointers.size === 1) {
+      const p = [...pointers.values()][0];
+      if (hitHat(p.x, p.y)) {
+        mode = 'drag';
+        dragOffset = { dx: hat.x - p.x, dy: hat.y - p.y };
+      } else {
+        mode = null;
+      }
+    }
+  }
+  canvas.addEventListener('pointerup', endPointer);
+  canvas.addEventListener('pointercancel', endPointer);
+
+  // 滚轮：以鼠标位置为中心缩放
+  canvas.addEventListener('wheel', function (e) {
+    if (!img) return;
+    e.preventDefault();
+
+    const p = getPos(e);
+    const cos = Math.cos(hat.rot), sin = Math.sin(hat.rot);
+    const dx = p.x - hat.x, dy = p.y - hat.y;
+    const lx = ( cos * dx + sin * dy) / hat.scale;
+    const ly = (-sin * dx + cos * dy) / hat.scale;
+
+    const factor = Math.exp(-e.deltaY * 0.0015);
+    hat.scale = clamp(hat.scale * factor, 0.03, 10);
+
+    hat.x = p.x - (cos * lx - sin * ly) * hat.scale;
+    hat.y = p.y - (sin * lx + cos * ly) * hat.scale;
+
+    render();
+  }, { passive: false });
+
+  /* ==================================================================
+     导出
+     ================================================================== */
+  function download() {
+    if (!img) return;
+
+    const iw = img.naturalWidth  || img.width;
+    const ih = img.naturalHeight || img.height;
+    const s  = iw / drawRect.w;          // 画布坐标 → 原图坐标
+
+    const out = document.createElement('canvas');
+    out.width  = iw;
+    out.height = ih;
+    const o = out.getContext('2d');
+
+    o.drawImage(img, 0, 0, iw, ih);
+
+    const hx = (hat.x - drawRect.x) * s;
+    const hy = (hat.y - drawRect.y) * s;
+    drawHat(o, hx, hy, hat.scale * s, hat.rot);
+
+    out.toBlob(function (blob) {
+      if (!blob) { alert('导出失败，请重试～'); return; }
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = '圣诞帽照片.png';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+    }, 'image/png');
+  }
+
+  /* ==================================================================
+     事件绑定
+     ================================================================== */
+  uploadBtn.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', function () {
+    if (this.files && this.files[0]) loadImage(this.files[0]);
+    this.value = '';
+  });
+
+  resetBtn.addEventListener('click', function () {
+    if (!img) return;
+    initHat();
+    render();
+  });
+
+  downloadBtn.addEventListener('click', download);
+
+  // 拖拽上传
+  ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(ev => {
+    document.addEventListener(ev, e => { e.preventDefault(); e.stopPropagation(); });
+  });
+  document.addEventListener('drop', function (e) {
+    const dt = e.dataTransfer;
+    if (!dt) return;
+    const f = dt.files && dt.files[0];
+    if (f) loadImage(f);
+  });
+
+  // 粘贴上传
+  document.addEventListener('paste', function (e) {
+    const items = e.clipboardData && e.clipboardData.items;
+    if (!items) return;
+    for (const it of items) {
+      if (it.type && it.type.indexOf('image/') === 0) {
+        const f = it.getAsFile();
+        if (f) { loadImage(f); break; }
+      }
+    }
+  });
+
+  // 窗口尺寸变化
+  let rafResize = null;
+  window.addEventListener('resize', function () {
+    if (rafResize) cancelAnimationFrame(rafResize);
+    rafResize = requestAnimationFrame(() => { rafResize = null; resize(); });
+  });
+
+  /* ============ 启动 ============ */
+  resize();
+})();
+</script>
+</body>
+</html>
